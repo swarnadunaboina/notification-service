@@ -1,63 +1,78 @@
+
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger, VersioningType } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import * as compression from 'compression';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
   const logger = new Logger('NotificationService');
+
   const app = await NestFactory.create(AppModule, {
-    logger: ['error', 'warn', 'log', 'debug'],
+    logger: ['error', 'warn', 'log'],
   });
 
   const configService = app.get(ConfigService);
-  const port = configService.get<number>('port') || 3004;
 
-  // ── Security ─────────────────────────────────────────────────────────────
+  // Render provides PORT automatically
+  const port = Number(
+    process.env.PORT ||
+    configService.get('port') ||
+    3004
+  );
+
   app.use(helmet());
   app.use(compression());
+
   app.enableCors({
-    origin: '*',
+    origin: process.env.FRONTEND_URL || '*',
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
-    credentials: true,
+    credentials: process.env.FRONTEND_URL ? true : false,
   });
 
-  // ── Global prefix & versioning ────────────────────────────────────────────
   app.setGlobalPrefix('api');
-  app.enableVersioning({ type: VersioningType.URI });
+  app.enableVersioning({
+    type: VersioningType.URI,
+  });
 
-  // ── Global pipes ──────────────────────────────────────────────────────────
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
       forbidNonWhitelisted: true,
       transform: true,
-      transformOptions: { enableImplicitConversion: true },
+      transformOptions: {
+        enableImplicitConversion: true,
+      },
     }),
   );
 
-  // ── Swagger ───────────────────────────────────────────────────────────────
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('Notification Service API')
-    .setDescription(
-      'Servora Notification Microservice — Email (SendGrid/SES), SMS (Twilio/SNS), Push (FCM), In-App, WhatsApp',
-    )
-    .setVersion('1.0')
-    .addBearerAuth()
-    .addTag('Notifications')
-    .addTag('Templates')
-    .build();
+  // Load Swagger only when explicitly enabled
+  if (process.env.ENABLE_SWAGGER === 'true') {
+    const { SwaggerModule, DocumentBuilder } =
+      await import('@nestjs/swagger');
 
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('api/docs', app, document, {
-    swaggerOptions: { persistAuthorization: true },
-  });
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('Notification Service API')
+      .setDescription('Servora Notification Microservice')
+      .setVersion('1.0')
+      .addBearerAuth()
+      .build();
 
-  await app.listen(port);
-  console.log(`🚀 Notification Service running on http://localhost:${port}`);
-  console.log(`📚 Swagger docs at http://localhost:${port}/api/docs`);
+    const document = SwaggerModule.createDocument(
+      app,
+      swaggerConfig,
+    );
+
+    SwaggerModule.setup('api/docs', app, document);
+  }
+
+  await app.listen(port, '0.0.0.0');
+
+  logger.log(`Notification Service running on port ${port}`);
 }
 
-bootstrap();
+bootstrap().catch((error) => {
+  console.error('Application startup failed:', error);
+  process.exit(1);
+});
